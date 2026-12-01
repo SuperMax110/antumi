@@ -4,7 +4,7 @@ import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
@@ -37,6 +37,7 @@ import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import type { UsageReport } from './usage-source'
 import { normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree } from './workspace'
+import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
 import { DEFAULT_AGENT_CONCURRENCY } from './chat-settings'
 import { WireLog } from './wire-log'
@@ -197,6 +198,7 @@ export class ConversationService {
   private userBrowser: boolean | undefined
   private userTodos = true
   private knowledgeBase: KnowledgeBase | null = null
+  private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
   private readonly launchReleases = new Map<string, Promise<void>>()
   private readonly launching = new Map<string, PendingLaunch>()
@@ -290,10 +292,11 @@ export class ConversationService {
     // agent without Antumi's tools.
     private readonly mcp: ((conversationId: string) => McpServer) | null = null,
     // Where a conversation started in worktrees lays them out; null offers none.
-    private readonly worktreesRoot: string | null = null,
+    worktreesRoot: WorktreeRootsInput | null = null,
     // Where chat stages' raw traffic goes while the user has it on; null keeps none.
     private readonly wire: WireLog | null = null
   ) {
+    this.worktreesRoot = worktreesRoot === null ? null : worktreeRoots(worktreesRoot)
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
       settled: (stage, items) => this.titles.observe(stage.conversationId, items),
@@ -520,6 +523,18 @@ export class ConversationService {
     if (!found) throw new Rejection('conversation-not-found', `no conversation ${id}`)
     return this.withChat(found)
   }
+
+  previewRoot(id: string) {
+    return { path: path.join(this.sessionsRoot, `${id}.previews`), anchor: this.sessionsRoot }
+  }
+
+  async previewDirectory(id: string): Promise<string> {
+    if (!this.store.get(id)) throw new Rejection('conversation-not-found')
+    const directory = this.previewRoot(id).path
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    if (!(await lstat(directory)).isDirectory()) throw new Rejection('visualization-path-invalid')
+    return directory
+  }
   messages(id: string): ConversationMessage[] { this.get(id); return this.store.messages(id) }
 
   // What the agent answered to the message sent with this ref: its final reply as recorded; failing
@@ -579,7 +594,7 @@ export class ConversationService {
   private async projectBranchesFor(project: string, id: string | null): Promise<ProjectBranches> {
     const { main, ...branches } = await projectBranches(project)
     const all = this.store.list()
-    const roots = this.worktreesRoot ? [this.worktreesRoot, await realpath(this.worktreesRoot).catch(() => this.worktreesRoot ?? '')] : []
+    const roots = (await Promise.all((this.worktreesRoot?.all() ?? []).map(async (root) => [root, await realpath(root).catch(() => root)]))).flat()
     const live = all.filter((other) => other.id !== id && other.sessionId !== null)
     return {
       path: project,
@@ -743,7 +758,7 @@ export class ConversationService {
       const primaryStart = branch && primary && worktreesRoot ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
       if (branch && primary && !worktreesRoot) await switchProjectBranch(primary, branch)
       if (!worktreesRoot) return resolved.projects
-      const worktrees = await prepareConversationWorktrees(id, resolved.projects, worktreesRoot, primaryStart)
+      const worktrees = await prepareConversationWorktrees(id, resolved.projects, await worktreesRoot.forId(id), primaryStart)
       made = worktrees.flatMap(({ dir, topLevel, created }) => (created ? [{ dir, topLevel }] : []))
       return await Promise.all(worktrees.map(({ dir }) => realpath(dir)))
     }
@@ -1493,7 +1508,7 @@ export class ConversationService {
           const primary = projects[0]
           const commit = branch && primary ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
           if (!this.worktreesRoot) throw new Rejection('missing-repo')
-          return prepareConversationWorktrees(id, projects, this.worktreesRoot, commit)
+          return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forId(id), commit)
         }
         const worktrees = await (this.gitPreparation ? this.gitPreparation(projects, prepare, false) : prepare())
         plan = { ...plan, worktrees: worktrees.map(({ topLevel, dir }) => ({ topLevel, dir })) }
@@ -1741,6 +1756,7 @@ export class ConversationService {
     let sessionId: string
     this.preparing.add(stage.id)
     try {
+      if (!locked && this.mcp) await this.previewDirectory(id)
       let env = command.env ?? {}
       let unsetEnv = [...(command.unsetEnv ?? [])]
       if (launch) {
@@ -1883,7 +1899,10 @@ export class ConversationService {
         instructions: conversation.channel ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(conversation.channel.platform).features.tasks !== false) : this.roleInstructions(conversation),
         cwd: stage.workspacePath ?? conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),
-        extraDirs: stage.workspacePath && stage.workspacePath !== conversation.workspacePath ? [] : conversation.projectPaths.slice(1),
+        extraDirs: [
+          ...(stage.workspacePath && stage.workspacePath !== conversation.workspacePath ? [] : conversation.projectPaths.slice(1)),
+          ...(!conversation.channel && this.mcp ? [this.previewRoot(conversation.id).path] : [])
+        ],
         ...(conversation.referencePaths?.length ? { references: conversation.referencePaths } : {}),
         resume: stage.providerSessionId,
         fork: forkAt,
@@ -2929,6 +2948,7 @@ export class ConversationService {
       const mentioned = await this.sweeper?.mentionedBy(id).catch(() => null)
       const directory = path.join(this.sessionsRoot, id)
       await rm(path.join(directory, 'handoffs'), { recursive: true, force: true })
+      await rm(this.previewRoot(id).path, { recursive: true, force: true })
       await rm(path.join(directory, 'stages'), { recursive: true, force: true })
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove
