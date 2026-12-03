@@ -10,7 +10,7 @@ Antumi 以 ACP（Agent Client Protocol）驱动 Hermes Agent：`hermes acp`，�
 
 ## 权限与边界
 
-Hermes 的 ACP 模式是它的编辑审批策略，映射到 Antumi：
+Hermes 的 ACP 会话模式是它的编辑审批策略（configOptions 里的 `edit_approval_policy` 是同一设置的另一种写法，Antumi 不看它），经标准 `session/set_mode` 切换，映射到 Antumi：
 
 | Antumi | Hermes | 含义 |
 |---|---|---|
@@ -18,7 +18,9 @@ Hermes 的 ACP 模式是它的编辑审批策略，映射到 Antumi：
 | acceptEdits | `accept_edits` | 工作区与临时目录编辑自动放行，敏感路径仍询问 |
 | auto | `dont_ask` | 本会话文件编辑自动放行，敏感路径与危险命令仍询问 |
 
-Hermes 没有规划模式和全部放行模式：危险命令与敏感路径的询问是它的安全底线，任何模式下都会发出（标准 `session/request_permission`，选项 `allow_once` / `allow_session` / `allow_always` / `deny`）。只读围栏（讨论、只读成员）跑在 ask，由 Antumi 代拒文件写入。
+Hermes 没有规划模式和全部放行模式：危险命令与敏感路径的询问是它的安全底线，任何模式下都会发出（标准 `session/request_permission`，选项 `allow_once` / `allow_session` / `allow_always` / `deny`）。
+
+它不能用作只读成员或只读委派：任何模式下，它不认为危险的命令都直接运行、不询问，Antumi 拦不住其中写文件的那些。
 
 模型与推理档位（reasoning_effort）在会话 configOptions 里，Antumi 从会话状态读取。
 

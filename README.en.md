@@ -199,7 +199,7 @@ Fifteen: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity
 | [**CodeArts**](docs/CODEARTS.md) | Build · Automatic · Plan · Read only | — | ✓ | ✓ | — |
 | [**TRAE CLI**](docs/TRAE.md) (2.0, 0.217.0+) | Workspace Edit · Plan · Auto | ✓ | — | ✓ | — |
 | [**omp**](docs/OMP.md) (18.12.6+) | Default · Automatic · Plan · Read only | ✓ | ✓ | ✓ | — |
-| [**Hermes Agent**](docs/HERMES.md) (0.23+) | Default · Accept Edits · Don't Ask | — | ✓ | ✓ | — |
+| [**Hermes Agent**](docs/HERMES.md) (0.23+) | Default · Accept Edits · Don't Ask | — | — | ✓ | — |
 
 - An agent marked — for read-only delegation can only be delegated work that may change code.
 - In conversations you run yourself, Allow everything is never selected by default. Unattended runs such as routines and scheduled sends default to Allow everything on a fresh install; switch to the more cautious Careful under Settings → Permissions.

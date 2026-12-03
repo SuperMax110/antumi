@@ -1,8 +1,8 @@
 import type { AgentDescriptor } from './agent-descriptor'
 
 // Hermes Agent's native ACP modes are edit-approval policies; it has no plan mode and no bypass
-// (dangerous commands and sensitive paths always ask). Read-only stages run in ask, where Antumi
-// denies file writes itself.
+// (dangerous commands and sensitive paths always ask). Nor can it be held read-only: in every mode
+// it runs a command it does not judge dangerous without asking, so Antumi never sees it.
 export const hermes: AgentDescriptor = {
   translations: { en: {
     modes: {
@@ -21,8 +21,8 @@ export const hermes: AgentDescriptor = {
   cli: 'hermes',
   setup: 'account',
   modes: {
-    ask: { label: 'Default', description: '编辑前与危险命令前询问' },
-    acceptEdits: { label: 'Accept Edits', description: '工作区与临时目录的编辑自动放行，敏感路径仍询问' },
+    ask: { label: '默认', description: '编辑前与危险命令前询问' },
+    acceptEdits: { label: '自动接受编辑', description: '工作区与临时目录的编辑自动放行，敏感路径仍询问' },
     auto: { label: '不询问', description: '本会话文件编辑自动放行，敏感路径与危险命令仍询问' }
   },
   startModes: ['ask', 'acceptEdits', 'auto'],
@@ -30,7 +30,7 @@ export const hermes: AgentDescriptor = {
   discussionMode: 'ask',
   readOnlyMode: 'ask',
   unattendedModes: ['auto'],
-  capabilities: { readOnly: true, unattended: true, bypass: false, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, modelProviders: [], accounts: false },
+  capabilities: { readOnly: false, unattended: true, bypass: false, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, modelProviders: [], accounts: false },
   environment: {
     role: '聊天界面以 `hermes acp` 运行它，使用 Hermes 已配置的模型服务商凭证。',
     install: '安装 Hermes Agent：见 github.com/NousResearch/hermes-agent 顶部安装脚本',

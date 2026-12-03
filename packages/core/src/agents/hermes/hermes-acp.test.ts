@@ -43,6 +43,23 @@ describe('Hermes ACP', () => {
     expect(() => driver.setOption('permissionMode', 'plan')).toThrow()
   })
 
+  it('keeps the session modes through its edit-policy config updates, and follows another surface', () => {
+    const driver = new AcpDriver(hermesDialect, 'stage', options)
+    session.forEach((record) => driver.apply(record))
+    const sessionId = driver.providerSessionId()
+    expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'acceptEdits', 'auto'] })
+    const [switched] = driver.setOption('permissionMode', 'auto')
+    expect(switched).toMatchObject({ method: 'session/set_mode', params: { sessionId, modeId: 'dont_ask' } })
+    send(driver, switched)
+    receive(driver, { id: Frame.parse(switched).id, result: {} })
+    expect(items(driver, 'state').at(-1)?.permissionMode).toBe('auto')
+    receive(driver, { method: 'session/update', params: { sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: 'accept_edits' } } })
+    expect(items(driver, 'state').at(-1)?.permissionMode).toBe('acceptEdits')
+    const policy = { id: 'edit_approval_policy', name: 'Edits', category: 'mode', type: 'select', currentValue: 'workspace_session', options: [{ value: 'ask', name: 'Default' }, { value: 'workspace_session', name: 'Accept Edits' }, { value: 'session', name: "Don't Ask" }] }
+    receive(driver, { method: 'session/update', params: { sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [policy] } } })
+    expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: 'acceptEdits', permissionModes: ['ask', 'acceptEdits', 'auto'] })
+  })
+
   it('replays the recording of a turn with a terminal call, with the model and context it reports', () => {
     const driver = new AcpDriver(hermesDialect, 'stage', options)
     session.forEach((record) => driver.apply(record))

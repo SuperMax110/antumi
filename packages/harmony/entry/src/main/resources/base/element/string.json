@@ -870,11 +870,11 @@
     },
     {
       "name": "mode_hermes_ask",
-      "value": "Default"
+      "value": "默认"
     },
     {
       "name": "mode_hermes_acceptedits",
-      "value": "Accept Edits"
+      "value": "自动接受编辑"
     },
     {
       "name": "mode_hermes_auto",

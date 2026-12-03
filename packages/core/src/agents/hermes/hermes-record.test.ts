@@ -12,20 +12,20 @@ const record = process.env.RUN_HERMES_RECORD === '1' || process.env.RUN_HERMES_R
 const APPROVAL_PROMPT = '用 write_file 工具把内容 antumi 写入 /tmp/antumi-edit-test.txt，然后只回复 OK。'
 const PROMPT = '用 terminal 工具运行 echo antumi-hermes-smoke 这条命令，然后只回复 DONE。'
 const HERE = new URL('.', import.meta.url).pathname
+const CWD = process.cwd()
 
 type Frame = Record<string, unknown>
 type Log = { dir: 'in' | 'out'; at: number; frame: Frame }
 
 function sanitize(text: string): string {
   return text
-    .replace(/\/home\/[a-z0-9._-]+/g, '/home/dev')
+    .replace(/\/(home|Users)\/[^/"]+/g, '/home/dev')
     .replace(/"cwd":"[^"]*"/g, '"cwd":"/work"')
-    .replace(/antumi-hermes-smoke/g, 'antumi-hermes-smoke')
 }
 
 async function drive(log: Log[], opts: { resume: string | null; prompt: boolean; text?: string }): Promise<void> {
-  const child = spawn('hermes', ['acp'], { cwd: '/home/qh-link', stdio: ['pipe', 'pipe', 'ignore'] })
-  const driver = new AcpDriver(hermesDialect, 'record', { cwd: '/home/qh-link', extraDirs: [], resume: opts.resume })
+  const child = spawn('hermes', ['acp'], { cwd: CWD, stdio: ['pipe', 'pipe', 'ignore'] })
+  const driver = new AcpDriver(hermesDialect, 'record', { cwd: CWD, extraDirs: [], resume: opts.resume })
   const at = { n: 0 }
   const flush = () => {
     for (const frame of driver.due()) {
@@ -87,7 +87,6 @@ describe.skipIf(!record)('record hermes fixtures', () => {
     const only = process.env.RUN_HERMES_RECORD === 'approval'
     if (!only) {
       await drive(session, { resume: null, prompt: true })
-      const sessionId = session.find((entry) => entry.dir === 'in' && (entry.frame.result as { sessionId?: string } | undefined)?.sessionId)?.frame.result as { sessionId: string }
       writeFileSync(`${HERE}fixtures/hermes-session.jsonl`, session.map((entry) => JSON.stringify(entry)).join('\n') + '\n')
     }
 
