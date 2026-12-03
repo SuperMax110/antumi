@@ -489,7 +489,7 @@ export class AcpDriver implements ChatDriver {
     const offered = config && (category === 'model' ? this.offered(valuesOf(config)) : valuesOf(config))
     if (!config || !offered?.some((entry) => entry.value === wanted)) throw new Rejection('chat-option-invalid', `${this.name} 没有提供 ${option}: ${value}`)
     if (option === 'permissionMode' && !this.hasMode(value)) throw new Rejection('chat-option-invalid', `${this.name} 不支持 ${value}`)
-    if (this.modern.has(category)) return rpc(id, 'session/set_config_option', { sessionId: this.session, configId: config.id, value: wanted })
+    if (this.modern.has(category) && !(category === 'mode' && this.sessionModes)) return rpc(id, 'session/set_config_option', { sessionId: this.session, configId: config.id, value: wanted })
     return rpc(id, category === 'mode' ? 'session/set_mode' : 'session/set_model', { sessionId: this.session, ...(category === 'mode' ? { modeId: wanted } : { modelId: wanted }) })
   }
 
@@ -1020,9 +1020,18 @@ export class AcpDriver implements ChatDriver {
 
   // A model switch answers with the whole config. A level the new model lacks is left out, and the
   // previous model's level must not stay selected. A one-option update is not that answer.
+  private sessionModes = false
+
   private catalog(opened: z.infer<typeof Opened>, dropThought = false): void {
     const config = opened.configOptions ?? []
-    if ((dropThought || (!this.dialect.models && config.some((entry) => entry.category === 'model'))) && !config.some((entry) => entry.category === 'thought_level')) {
+    // Where an agent reports standard session modes whose ids are the ones its dialect names,
+    // those are its modes: a configOptions entry naming itself the same category is the agent's
+    // own setting (Hermes' edit-approval policy), not the session's mode list.
+    const modeConfig = config.find((entry) => entry.category === 'mode')
+    const named = new Set<string>(Object.values(this.dialect.modes))
+    if (opened.modes && !(modeConfig ? valuesOf(modeConfig) : []).some((entry) => named.has(entry.value))) this.sessionModes = true
+    const base = this.sessionModes ? config.filter((entry) => entry.category !== 'mode') : config
+    if ((dropThought || (!this.dialect.models && base.some((entry) => entry.category === 'model'))) && !base.some((entry) => entry.category === 'thought_level')) {
       this.config = this.config.filter((entry) => entry.category !== 'thought_level')
     }
     this.modern = new Set([...this.modern, ...config.flatMap((entry) => entry.category ? [entry.category] : [])])
@@ -1032,7 +1041,8 @@ export class AcpDriver implements ChatDriver {
       ...(modes ? [{ id: 'mode', name: 'Mode', category: 'mode', currentValue: modes.currentModeId, options: modes.availableModes.map((mode) => ({ value: mode.id, name: mode.name, description: mode.description })) }] : []),
       ...(models ? [{ id: 'model', name: 'Model', category: 'model', currentValue: models.currentModelId, options: models.availableModels.map((model) => ({ value: model.modelId, name: model.name, description: model.description, ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}), ...(model.costRate != null ? { costRate: model.costRate } : {}) })) }] : [])
     ]
-    const next = [...config, ...legacy.filter((entry) => !config.some((one) => one.category === entry.category))]
+    const kept = this.sessionModes && !modes ? this.config.filter((entry) => entry.category === 'mode') : []
+    const next = [...base, ...kept, ...legacy.filter((entry) => !base.some((one) => one.id === entry.id || one.category === entry.category))]
     this.config = [...this.config.filter((entry) => !next.some((one) => one.id === entry.id || one.category === entry.category)), ...next]
     const model = this.config.find((entry) => entry.category === 'model')
     if (model && this.defaultModel === null) this.defaultModel = model.currentValue
